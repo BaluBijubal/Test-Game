@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arena duel</title>
+<meta name="claude:search" content="A 3D first-person shooter where you duel one computer-controlled robot in a walled desert arena. Move with the up and down arrow keys, aim with the mouse and fire with the space bar or a click, or use the on-screen stick and Fire button on a touchscreen; crates and pillars give cover. Easy, Normal and Hard difficulty levels change how fast, accurate and aggressive the bot is. A sunset-coloured arena built with three.js, with synthesized sound effects, health bars, a radar and a round score, like a classic arena deathmatch against a bot.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Russo+One&family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--sun:#f6c58f;--ink:#fff6ec;--you:#fff1c9;--bot:#ff3b2f;--panel:rgba(40,18,10,.62)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#f6c58f;color:var(--ink);font:16px/1.45 "Chakra Petch",system-ui,sans-serif}
+canvas{display:block}
+#hud{position:fixed;inset:12px 12px auto;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px;align-items:center;pointer-events:none}
+.bar{background:var(--panel);border-radius:10px;padding:8px 12px;display:grid;gap:6px;font-weight:700}
+.bar div{height:12px;border-radius:6px;background:rgba(255,255,255,.18);overflow:hidden;display:flex}
+.bar i{width:100%;transition:width .15s}
+.you i{background:var(--you)}
+.bot{text-align:right}.bot div{justify-content:flex-end}.bot i{background:var(--bot)}
+#score{font:28px "Russo One",sans-serif;background:var(--panel);border-radius:10px;padding:4px 16px;text-align:center}
+#score small{display:block;font:700 13px "Chakra Petch",sans-serif;margin-top:-2px}
+#levels{display:flex;gap:6px;background:var(--panel);padding:4px;border-radius:12px}
+#levels label{position:relative;min-height:44px;display:grid;place-items:center;padding:0 20px;border-radius:9px;font-weight:700;cursor:pointer}
+#levels input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
+#levels label:has(:checked){background:var(--sun);color:#3a1a12}
+#levels label:has(:focus-visible){outline:3px solid #fff;outline-offset:2px}
+#cross{position:fixed;left:50%;top:50%;width:22px;height:22px;margin:-11px;border:2px solid #fff;border-radius:50%;pointer-events:none;mix-blend-mode:difference}
+#cross::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#fff;border-radius:50%}
+#radar{position:fixed;right:12px;bottom:12px;width:120px;height:120px;border-radius:50%;background:var(--panel)}
+#hint{position:fixed;left:12px;bottom:12px;background:var(--panel);border-radius:10px;padding:6px 12px;font-size:14px}
+#hurt{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 140px 50px rgba(255,40,20,.85);opacity:0}
+#menu{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;gap:16px;padding:24px;background:rgba(58,26,18,.72)}
+#menu h1{margin:0;font:clamp(40px,8vw,72px)/1.05 "Russo One",sans-serif;color:var(--sun)}
+#menu p{margin:0;max-width:34em}
+kbd{font:700 14px "Chakra Petch",sans-serif;background:var(--you);color:#3a1a12;border-radius:6px;padding:2px 8px}
+button{font:700 18px "Chakra Petch",sans-serif;min-height:44px;padding:10px 32px;border:0;border-radius:10px;background:var(--sun);color:#3a1a12;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#snd{background:none;color:var(--ink);border:2px solid rgba(255,241,201,.5);font-size:15px;padding:6px 18px}
+#touch,.tc{display:none}
+#stick{position:fixed;left:24px;bottom:24px;width:140px;height:140px;border-radius:50%;background:var(--panel);border:2px solid rgba(255,241,201,.4);touch-action:none}
+#knob{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px;border-radius:50%;background:var(--you);pointer-events:none}
+#shoot{position:fixed;right:24px;bottom:36px;width:96px;height:96px;padding:0;border-radius:50%;background:var(--bot);color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+@media (pointer:coarse){#touch,.tc{display:block}#hint,.kb{display:none}#radar{top:84px;bottom:auto}}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="hud">
+  <div class="bar you">You<div><i id="hpYou"></i></div></div>
+  <div id="score"><span id="tally">0 – 0</span><small id="lvlName">Normal</small></div>
+  <div class="bar bot">Bot<div><i id="hpBot"></i></div></div>
+</div>
+<div id="cross"></div>
+<div id="hint"><kbd>↑</kbd><kbd>↓</kbd> move · mouse aim ·<kbd>Space</kbd> or click shoot · <kbd>M</kbd> sound</div>
+<canvas id="radar" width="120" height="120"></canvas>
+<div id="hurt"></div>
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <button id="shoot">Fire</button>
+</div>
+<div id="menu">
+  <h1 id="title">Arena duel</h1>
+  <p id="msg">One robot, one walled arena. Knock its health to zero before it does the same to you. Crates and pillars stop bullets, so use them as cover.</p>
+  <p class="kb"><kbd>↑</kbd> <kbd>↓</kbd> move · mouse aim · <kbd>Space</kbd> or click shoot · <kbd>Enter</kbd> start<br>Click the arena to lock the mouse for aiming. <kbd>Esc</kbd> frees it.</p>
+  <p class="tc">Drag the left stick to move and turn. Hold Fire to shoot.</p>
+  <div id="levels" role="radiogroup" aria-label="Difficulty">
+    <label><input type="radio" name="lvl" value="easy">Easy</label>
+    <label><input type="radio" name="lvl" value="normal" checked>Normal</label>
+    <label><input type="radio" name="lvl" value="hard">Hard</label>
+  </div>
+  <p id="lvlNote"></p>
+  <button id="go" disabled>Loading…</button>
+  <button id="snd">Sound: on</button>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+{
+const $ = id => document.getElementById(id);
+const HALF = 20, R = 0.6, EYE = 1.6;
+// Cover boxes: [x, z, width, depth, height]
+const BOXES = [[-8,-6,3,3,2.5],[8,6,3,3,2.5],[8,-10,2,6,3.2],[-8,10,2,6,3.2],[0,0,6,1.5,2.2],[-14,0,2,2,5],[14,0,2,2,5],[-15,-15,3,3,2],[15,15,3,3,2]];
+
+// y lets bullets fly over low cover; outer walls count as infinitely tall.
+const blocked = (x, z, r, y = 0) => Math.abs(x) > HALF - r || Math.abs(z) > HALF - r ||
+  BOXES.some(([bx, bz, w, d, h]) => y < h && Math.abs(x - bx) < w / 2 + r && Math.abs(z - bz) < d / 2 + r);
+// Sampled every 0.3 units; every box is wider than that, so none is skipped.
+const clearLine = (ax, az, bx, bz) => {
+  const d = Math.hypot(bx - ax, bz - az);
+  for (let s = 0; s < d; s += 0.3) if (blocked(ax + (bx - ax) * s / d, az + (bz - az) * s / d, 0)) return false;
+  return true;
+};
+console.assert(blocked(-8, -6, 0) && !blocked(0, 0, 0, 3) && !blocked(0, 14, R) && !blocked(0, -14, R) && !clearLine(0, -5, 0, 5) && clearLine(0, 14, 0, 5), 'collision self-check failed');
+
+// --- Scene ---
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf6c58f);
+scene.fog = new THREE.Fog(0xf6c58f, 30, 140);
+const camera = new THREE.PerspectiveCamera(75, 1, 0.05, 200);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+addEventListener('resize', resize); resize();
+
+scene.add(new THREE.HemisphereLight(0xffe2c0, 0x8a4a2a, 1.6));
+const sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
+sun.position.set(15, 30, 10);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25 });
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun);
+
+const tile = document.createElement('canvas'); tile.width = tile.height = 128;
+const tg = tile.getContext('2d');
+tg.fillStyle = '#e2b07a'; tg.fillRect(0, 0, 128, 128);
+tg.fillStyle = '#d49d66'; tg.fillRect(0, 0, 64, 64); tg.fillRect(64, 64, 64, 64);
+const floorTex = new THREE.CanvasTexture(tile);
+floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
+floorTex.repeat.set(10, 10);
+floorTex.colorSpace = THREE.SRGBColorSpace;
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2), new THREE.MeshStandardMaterial({ map: floorTex }));
+floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const desert = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0xd9a36c }));
+desert.rotation.x = -Math.PI / 2; desert.position.y = -0.02; scene.add(desert);
+
+const addBox = (x, z, w, d, h, color) => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color }));
+  m.position.set(x, h / 2, z); m.castShadow = m.receiveShadow = true; scene.add(m);
+};
+BOXES.forEach(([x, z, w, d, h]) => addBox(x, z, w, d, h, h > 4 ? 0xc2563a : 0x8a5a34));
+[[0, -HALF - .5, HALF * 2 + 2, 1], [0, HALF + .5, HALF * 2 + 2, 1], [-HALF - .5, 0, 1, HALF * 2], [HALF + .5, 0, 1, HALF * 2]]
+  .forEach(([x, z, w, d]) => addBox(x, z, w, d, 4, 0xb04a32));
+const mesaMat = new THREE.MeshStandardMaterial({ color: 0xc4673f });
+for (let i = 0; i < 14; i++) {
+  const a = i / 14 * Math.PI * 2 + Math.random() * .3, d = 55 + Math.random() * 30, h = 6 + Math.random() * 14, r = 4 + Math.random() * 8;
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r * .8, r, h, 7), mesaMat);
+  m.position.set(Math.cos(a) * d, h / 2, Math.sin(a) * d); scene.add(m);
+}
+
+// --- Player gun (attached to camera) ---
+const dark = new THREE.MeshStandardMaterial({ color: 0x2a2320, roughness: .5 });
+const clay = new THREE.MeshStandardMaterial({ color: 0xc2563a });
+const gun = new THREE.Group();
+const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.035, .035, .3), clay);
+barrel.rotation.x = Math.PI / 2; barrel.position.z = -.42;
+const flash = new THREE.Mesh(new THREE.SphereGeometry(.08), new THREE.MeshBasicMaterial({ color: 0xffe08a }));
+flash.position.z = -.62; flash.visible = false;
+gun.add(new THREE.Mesh(new THREE.BoxGeometry(.12, .14, .6), dark), barrel, flash);
+gun.position.set(.28, -.26, -.55);
+camera.add(gun);
+
+// --- Bot model: front faces +Z ---
+const botMat = new THREE.MeshStandardMaterial({ color: 0x17707a, roughness: .4, metalness: .3 });
+const red = new THREE.MeshBasicMaterial({ color: 0xff3b2f });
+const bot = new THREE.Group();
+bot.rotation.order = 'YXZ';
+const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; bot.add(m); };
+part(new THREE.CapsuleGeometry(.5, .7, 6, 16), botMat, 0, .95, 0);
+part(new THREE.SphereGeometry(.4, 20, 14), botMat, 0, 1.95, 0);
+part(new THREE.BoxGeometry(.55, .14, .12), red, 0, 2, .34);
+part(new THREE.BoxGeometry(.14, .14, .8), dark, .55, 1.3, .3);
+part(new THREE.CylinderGeometry(.02, .02, .4), dark, -.15, 2.45, 0);
+part(new THREE.SphereGeometry(.06), red, -.15, 2.66, 0);
+scene.add(bot);
+
+// --- Sound: synthesized with Web Audio, no files ---
+let ac = null, noiseBuf, muted = false;
+const audioOn = () => { // call from a click or key press, or browsers keep it silent
+  try {
+    if (!ac) {
+      ac = new AudioContext();
+      noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    ac.resume().catch(() => {});
+  } catch { ac = null; }
+};
+const envelope = (node, vol, dur, at) => {
+  const g = ac.createGain(), t0 = ac.currentTime + at;
+  g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(.001, t0 + dur);
+  node.connect(g).connect(ac.destination);
+  return t0;
+};
+const tone = (freq, dur, vol, type = 'square', slide = .5, at = 0) => {
+  if (!ac || muted || vol <= 0) return;
+  const o = ac.createOscillator(); o.type = type;
+  const t0 = envelope(o, vol, dur, at);
+  o.frequency.setValueAtTime(freq, t0); o.frequency.exponentialRampToValueAtTime(freq * slide, t0 + dur);
+  o.start(t0); o.stop(t0 + dur);
+};
+const noise = (dur, vol, cutoff) => {
+  if (!ac || muted) return;
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(); // lowpass by default
+  s.buffer = noiseBuf; f.frequency.value = cutoff; s.connect(f);
+  const t0 = envelope(f, vol, dur, 0);
+  s.start(t0); s.stop(t0 + dur);
+};
+const sfx = {
+  shot: () => { noise(.12, .5, 2500); tone(180, .1, .12, 'square', .4); },
+  zap: dist => tone(900, .18, Math.max(0, 1 - dist / 40) * .12, 'sawtooth', .3),
+  ping: () => tone(1400, .08, .1, 'square', 1.4),
+  hurt: () => { noise(.3, .6, 500); tone(110, .25, .25, 'sine', .5); },
+  win: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, .25, .12, 'square', 1, i * .12)),
+  lose: () => [392, 330, 262, 196].forEach((f, i) => tone(f, .3, .12, 'triangle', 1, i * .15)),
+};
+const toggleSound = () => { muted = !muted; $('snd').textContent = `Sound: ${muted ? 'off' : 'on'}`; };
+
+// --- Difficulty: cd = [minimum, random extra] seconds between bot shots; lead = how far ahead it aims (1 = exact) ---
+const LEVELS = {
+  easy:   { name: 'Easy',   speed: 5, turn: 4,   cd: [.7, .6],   spread: .12, shot: 28, dmg: 10,   lead: 0,  think: 1,   note: 'A slow bot that shoots straight at you and often misses.' },
+  normal: { name: 'Normal', speed: 6, turn: 5.5, cd: [.5, .4],   spread: .07, shot: 34, dmg: 12.5, lead: .6, think: .7,  note: 'A quicker bot that partly aims ahead of you as you move.' },
+  hard:   { name: 'Hard',   speed: 7, turn: 7,   cd: [.35, .25], spread: .03, shot: 40, dmg: 15,   lead: 1,  think: .45, note: 'A fast, accurate bot that leads its shots, dodges often and hits hard. Use cover.' },
+};
+let level = LEVELS.normal;
+
+// --- State ---
+const you = { hp: 100 }, foe = { hp: 100 };
+const stick = { x: 0, y: 0, id: null };
+const bullets = [], keys = {};
+let wins = 0, losses = 0, playing = false, hurt = 0, kick = 0, last = 0;
+
+const updateHud = () => {
+  $('hpYou').style.width = you.hp + '%';
+  $('hpBot').style.width = foe.hp + '%';
+  $('tally').textContent = `${wins} – ${losses}`;
+};
+const clearBullets = () => bullets.splice(0).forEach(b => scene.remove(b.m));
+const reset = () => {
+  Object.assign(you, { x: 0, z: 14, yaw: 0, pitch: 0, hp: 100, cd: 0, bob: 0, vx: 0, vz: 0 });
+  Object.assign(foe, { x: 0, z: -14, yaw: 0, hp: 100, cd: 1.5, think: 0, strafe: 1, detour: 0, flash: 0 });
+  clearBullets();
+  bot.rotation.x = camera.rotation.z = hurt = 0;
+  updateHud();
+};
+const start = () => { audioOn(); reset(); playing = true; $('menu').classList.add('hide'); };
+const end = won => {
+  playing = false; won ? wins++ : losses++;
+  clearBullets(); updateHud();
+  (won ? sfx.win : sfx.lose)();
+  keys.Mouse = false;
+  document.exitPointerLock?.();
+  setTimeout(() => {
+    $('title').textContent = won ? 'You win' : 'You lost';
+    $('msg').textContent = won ? 'The bot is down. Ready for another round?' : 'The bot got you. Duck behind the crates between shots.';
+    $('go').textContent = 'Play again';
+    $('menu').classList.remove('hide');
+    $('go').focus();
+  }, 900);
+};
+
+// Moves one fighter with wall sliding; returns the distance actually moved.
+const move = (who, other, dx, dz) => {
+  const ok = (x, z) => !blocked(x, z, R) && Math.hypot(x - other.x, z - other.z) > R * 2;
+  const x0 = who.x, z0 = who.z;
+  if (ok(who.x + dx, who.z)) who.x += dx;
+  if (ok(who.x, who.z + dz)) who.z += dz;
+  return Math.hypot(who.x - x0, who.z - z0);
+};
+
+const bulletGeo = new THREE.SphereGeometry(.09, 8, 6);
+const yourBullet = new THREE.MeshBasicMaterial({ color: 0xfff1a8 });
+const fire = (owner, x, y, z, dx, dy, dz, speed) => {
+  const m = new THREE.Mesh(bulletGeo, owner === you ? yourBullet : red);
+  m.position.set(x, y, z); scene.add(m);
+  bullets.push({ m, owner, vx: dx * speed, vy: dy * speed, vz: dz * speed, life: 2 });
+};
+const hit = t => {
+  t.hp = Math.max(0, t.hp - (t === foe ? 12.5 : level.dmg));
+  if (t === foe) { foe.flash = .12; sfx.ping(); } else { hurt = .5; sfx.hurt(); }
+  updateHud();
+  if (t.hp === 0) end(t === foe);
+};
+
+const updatePlayer = (dt, t) => {
+  const clamp1 = v => Math.max(-1, Math.min(1, v));
+  const turn = -stick.x; // keyboard players turn with the mouse
+  const fwd = clamp1((keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0) - stick.y);
+  you.yaw += turn * 2.4 * dt;
+  const sx = -Math.sin(you.yaw), sz = -Math.cos(you.yaw);
+  const x0 = you.x, z0 = you.z;
+  move(you, foe, sx * fwd * 7 * dt, sz * fwd * 7 * dt);
+  you.vx = (you.x - x0) / Math.max(dt, 1e-3); you.vz = (you.z - z0) / Math.max(dt, 1e-3); // the bot leads its shots with this
+  you.bob = fwd ? Math.sin(t / 90) * .05 : 0;
+  you.cd -= dt;
+  if ((keys.Space || keys.Mouse || keys.Touch) && you.cd <= 0) {
+    you.cd = .22; kick = 1; sfx.shot();
+    const cp = Math.cos(you.pitch), dy = Math.sin(you.pitch);
+    fire(you, you.x + sx * cp * .8, EYE - .15 + dy * .8, you.z + sz * cp * .8, sx * cp, dy, sz * cp, 45);
+  }
+};
+
+const updateBot = dt => {
+  const dx = you.x - foe.x, dz = you.z - foe.z, dist = Math.hypot(dx, dz), ux = dx / dist, uz = dz / dist;
+  const sees = clearLine(foe.x, foe.z, you.x, you.z);
+  const L = level;
+  if ((foe.think -= dt) <= 0) { foe.think = (.8 + Math.random() * 1.4) * L.think; foe.strafe = Math.random() < .5 ? -1 : 1; }
+  let mx = ux, mz = uz;
+  if (sees) { // keep a fighting distance and strafe
+    const adv = dist > 14 ? 1 : dist < 7 ? -1 : 0;
+    mx = ux * adv - uz * foe.strafe * .8; mz = uz * adv + ux * foe.strafe * .8;
+  } else if (foe.detour > 0) { // walk around the cover it bumped into
+    foe.detour -= dt; mx = ux * .3 - uz * foe.strafe; mz = uz * .3 + ux * foe.strafe;
+  }
+  const len = Math.hypot(mx, mz), speed = L.speed * dt;
+  const moved = len ? move(foe, you, mx / len * speed, mz / len * speed) : 0;
+  if (!sees && foe.detour <= 0 && moved < speed * .3) foe.detour = 1;
+  foe.moving = moved > 0;
+
+  const face = sees || !len ? Math.atan2(dx, dz) : Math.atan2(mx, mz);
+  const diff = Math.atan2(Math.sin(face - foe.yaw), Math.cos(face - foe.yaw));
+  foe.yaw += Math.sign(diff) * Math.min(Math.abs(diff), L.turn * dt);
+  if ((foe.cd -= dt) <= 0 && sees && Math.abs(diff) < .15 && dist < 30) {
+    foe.cd = L.cd[0] + Math.random() * L.cd[1];
+    const c = Math.cos(foe.yaw), s = Math.sin(foe.yaw);
+    const gx = foe.x + .55 * c + .7 * s, gz = foe.z - .55 * s + .7 * c; // muzzle in world space
+    const lt = Math.hypot(you.x - gx, you.z - gz) / L.shot * L.lead; // seconds of player motion to aim ahead by
+    const a = Math.atan2(you.x + you.vx * lt - gx, you.z + you.vz * lt - gz) + (Math.random() - .5) * L.spread;
+    fire(foe, gx, 1.3, gz, Math.sin(a), 0, Math.cos(a), L.shot);
+    sfx.zap(dist);
+  }
+};
+
+const updateBullets = dt => {
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i], p = b.m.position, target = b.owner === you ? foe : you;
+    const steps = Math.ceil(Math.hypot(b.vx, b.vy, b.vz) * dt / .25); // substeps so fast bullets can't skip through thin targets
+    let dead = (b.life -= dt) < 0;
+    for (let s = 0; s < steps && !dead; s++) {
+      p.x += b.vx * dt / steps; p.y += b.vy * dt / steps; p.z += b.vz * dt / steps;
+      if (p.y < 0 || blocked(p.x, p.z, 0, p.y)) dead = true;
+      else if (p.y < 2.4 && Math.hypot(p.x - target.x, p.z - target.z) < R) { dead = true; hit(target); }
+    }
+    if (dead) { scene.remove(b.m); bullets.splice(i, 1); }
+    if (!playing) return; // a hit just ended the round and cleared the list
+  }
+};
+
+const rc = $('radar').getContext('2d');
+const drawRadar = () => {
+  rc.clearRect(0, 0, 120, 120);
+  rc.fillStyle = 'rgba(255,241,201,.18)';
+  rc.beginPath(); rc.moveTo(60, 60); rc.arc(60, 60, 56, -Math.PI / 2 - .65, -Math.PI / 2 + .65); rc.fill();
+  rc.fillStyle = '#fff1c9';
+  rc.beginPath(); rc.moveTo(60, 53); rc.lineTo(55, 65); rc.lineTo(65, 65); rc.fill();
+  const dx = foe.x - you.x, dz = foe.z - you.z, s = Math.sin(you.yaw), c = Math.cos(you.yaw);
+  let px = (dx * c - dz * s) * 1.7, py = (dx * s + dz * c) * 1.7; // into the player's frame; 30 units ≈ 51px
+  const l = Math.hypot(px, py); if (l > 52) { px *= 52 / l; py *= 52 / l; }
+  rc.fillStyle = '#ff3b2f';
+  rc.beginPath(); rc.arc(60 + px, 60 + py, 5, 0, Math.PI * 2); rc.fill();
+};
+
+const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'Space'];
+addEventListener('keydown', e => {
+  if (GAME_KEYS.includes(e.code) && playing) { e.preventDefault(); keys[e.code] = true; } // menu keeps arrows for the difficulty picker
+  if (e.code === 'Enter' && !playing) { e.preventDefault(); start(); }
+  if (e.code === 'KeyM') toggleSound();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+$('go').onclick = start;
+$('snd').onclick = toggleSound;
+
+const pickLevel = name => {
+  if (!LEVELS[name]) name = 'normal';
+  level = LEVELS[name]; wins = losses = 0; // the tally is per level
+  document.querySelector(`#levels input[value="${name}"]`).checked = true;
+  $('lvlName').textContent = level.name;
+  $('lvlNote').textContent = level.note;
+  updateHud();
+  try { localStorage.setItem('arena-duel-level', name); } catch {}
+};
+$('levels').onchange = e => pickLevel(e.target.value);
+let savedLevel; try { savedLevel = localStorage.getItem('arena-duel-level'); } catch {}
+
+// Mouse: click locks the pointer to aim; if the page may not lock it, dragging aims instead.
+renderer.domElement.addEventListener('mousedown', e => {
+  if (!playing || e.button !== 0) return;
+  keys.Mouse = true;
+  try { renderer.domElement.requestPointerLock()?.catch?.(() => {}); } catch {}
+});
+addEventListener('mouseup', e => { if (e.button === 0) keys.Mouse = false; });
+addEventListener('mousemove', e => {
+  if (!playing || !(document.pointerLockElement || e.buttons & 1)) return;
+  you.yaw -= e.movementX * .0025;
+  you.pitch = Math.max(-.6, Math.min(.6, you.pitch - e.movementY * .0025));
+});
+
+// Touch: left stick moves (up/down) and turns (left/right); Fire button shoots while held.
+const base = $('stick'), knob = $('knob'), shoot = $('shoot');
+const moveStick = e => {
+  const r = base.getBoundingClientRect(), max = r.width / 2;
+  let x = e.clientX - r.left - max, y = e.clientY - r.top - max;
+  const l = Math.hypot(x, y); if (l > max) { x *= max / l; y *= max / l; }
+  stick.x = x / max; stick.y = y / max;
+  knob.style.transform = `translate(${x}px, ${y}px)`;
+};
+base.onpointerdown = e => { stick.id = e.pointerId; base.setPointerCapture(e.pointerId); moveStick(e); };
+base.onpointermove = e => { if (e.pointerId === stick.id) moveStick(e); };
+base.onpointerup = base.onpointercancel = e => {
+  if (e.pointerId !== stick.id) return;
+  stick.id = null; stick.x = stick.y = 0; knob.style.transform = '';
+};
+shoot.onpointerdown = e => { e.preventDefault(); keys.Touch = true; };
+shoot.onpointerup = shoot.onpointercancel = shoot.onpointerleave = () => { keys.Touch = false; };
+shoot.oncontextmenu = e => e.preventDefault();
+
+renderer.setAnimationLoop(t => {
+  const dt = Math.min((t - last) / 1000, .05); last = t;
+  if (playing) { updatePlayer(dt, t); updateBot(dt); updateBullets(dt); }
+  if (foe.hp === 0) bot.rotation.x += (-Math.PI / 2 - bot.rotation.x) * Math.min(1, dt * 6);
+  bot.position.set(foe.x, foe.moving && playing ? Math.abs(Math.sin(t / 80)) * .06 : 0, foe.z);
+  bot.rotation.y = foe.yaw;
+  botMat.emissive.setHex((foe.flash -= dt) > 0 ? 0x888888 : 0);
+
+  const eye = you.hp > 0 ? EYE + you.bob : .45;
+  camera.position.set(you.x, camera.position.y + (eye - camera.position.y) * Math.min(1, dt * (you.hp > 0 ? 30 : 4)), you.z);
+  camera.rotation.y = you.yaw;
+  camera.rotation.x = you.pitch;
+  if (you.hp === 0) camera.rotation.z += (.5 - camera.rotation.z) * Math.min(1, dt * 4);
+  kick = Math.max(0, kick - dt * 8);
+  gun.position.z = -.55 + kick * .08;
+  flash.visible = kick > .6;
+  hurt = Math.max(0, hurt - dt);
+  $('hurt').style.opacity = Math.min(1, hurt * 2);
+
+  drawRadar();
+  renderer.render(scene, camera);
+});
+
+reset();
+pickLevel(savedLevel);
+camera.position.y = EYE;
+$('go').disabled = false;
+$('go').textContent = 'Start';
+}
+</script>
+</body>
+</html>
