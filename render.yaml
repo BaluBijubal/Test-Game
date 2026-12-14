@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: arena-duel
+    runtime: static
+    buildCommand: 'true' # no build step: index.html is served as-is
+    staticPublishPath: ./
