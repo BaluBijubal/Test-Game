@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arena duel</title>
-<meta name="claude:search" content="A 3D first-person shooter where you duel one computer-controlled robot in a walled desert arena. Move with the up and down arrow keys, aim with the mouse and fire with the space bar or a click, or use the on-screen stick and Fire button on a touchscreen; crates and pillars give cover. Easy, Normal and Hard difficulty levels change how fast, accurate and aggressive the bot is. A sunset-coloured arena built with three.js, with synthesized sound effects, health bars, a radar and a round score, like a classic arena deathmatch against a bot.">
+<meta name="claude:search" content="A 3D first-person shooter where you duel one computer-controlled robot in a walled desert arena. Move and sidestep with the arrow keys, aim with the mouse and fire with the space bar or a click, or use the on-screen stick and Fire button on a touchscreen; crates and pillars give cover. Easy, Normal and Hard difficulty levels change how fast, accurate and aggressive the bot is. A sunset-coloured arena built with three.js, with synthesized sound effects, health bars, a radar and a round score, like a classic arena deathmatch against a bot.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Russo+One&family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
 <style>
@@ -27,6 +27,7 @@ canvas{display:block}
 #levels label:has(:focus-visible){outline:3px solid #fff;outline-offset:2px}
 #cross{position:fixed;left:50%;top:50%;width:22px;height:22px;margin:-11px;border:2px solid #fff;border-radius:50%;pointer-events:none;mix-blend-mode:difference}
 #cross::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#fff;border-radius:50%}
+#ammo{position:fixed;left:50%;top:70%;transform:translateX(-50%);background:var(--panel);border-radius:10px;padding:2px 12px;font-weight:700;pointer-events:none}
 #radar{position:fixed;right:12px;bottom:12px;width:120px;height:120px;border-radius:50%;background:var(--panel)}
 #hint{position:fixed;left:12px;bottom:12px;background:var(--panel);border-radius:10px;padding:6px 12px;font-size:14px}
 #hurt{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 140px 50px rgba(255,40,20,.85);opacity:0}
@@ -53,7 +54,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
   <div class="bar bot">Bot<div><i id="hpBot"></i></div></div>
 </div>
 <div id="cross"></div>
-<div id="hint"><kbd>↑</kbd><kbd>↓</kbd> move · mouse aim ·<kbd>Space</kbd> or click shoot · <kbd>M</kbd> sound</div>
+<div id="ammo"></div>
+<div id="hint"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> move · mouse aim ·<kbd>Space</kbd> or click shoot · <kbd>M</kbd> sound</div>
 <canvas id="radar" width="120" height="120"></canvas>
 <div id="hurt"></div>
 <div id="touch">
@@ -62,8 +64,8 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 </div>
 <div id="menu">
   <h1 id="title">Arena duel</h1>
-  <p id="msg">One robot, one walled arena. Knock its health to zero before it does the same to you. Crates and pillars stop bullets, so use them as cover.</p>
-  <p class="kb"><kbd>↑</kbd> <kbd>↓</kbd> move · mouse aim · <kbd>Space</kbd> or click shoot · <kbd>Enter</kbd> start<br>Click the arena to lock the mouse for aiming. <kbd>Esc</kbd> frees it.</p>
+  <p id="msg">One robot, one walled arena. Knock its health to zero before it does the same to you. Crates and pillars stop bullets, so use them as cover. Your gun holds 10 bullets and takes 2 seconds to reload.</p>
+  <p class="kb"><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> move · mouse aim · <kbd>Space</kbd> or click shoot · <kbd>Enter</kbd> start<br>Click the arena to lock the mouse for aiming. <kbd>Esc</kbd> frees it.</p>
   <p class="tc">Drag the left stick to move and turn. Hold Fire to shoot.</p>
   <div id="levels" role="radiogroup" aria-label="Difficulty">
     <label><input type="radio" name="lvl" value="easy">Easy</label>
@@ -82,7 +84,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 import * as THREE from 'three';
 {
 const $ = id => document.getElementById(id);
-const HALF = 20, R = 0.6, EYE = 1.6;
+const HALF = 20, R = 0.6, EYE = 1.6, MAG = 10, RELOAD = 2; // RELOAD in seconds
 // Cover boxes: [x, z, width, depth, height]
 const BOXES = [[-8,-6,3,3,2.5],[8,6,3,3,2.5],[8,-10,2,6,3.2],[-8,10,2,6,3.2],[0,0,6,1.5,2.2],[-14,0,2,2,5],[14,0,2,2,5],[-15,-15,3,3,2],[15,15,3,3,2]];
 
@@ -160,17 +162,27 @@ gun.position.set(.28, -.26, -.55);
 camera.add(gun);
 
 // --- Bot model: front faces +Z ---
-const botMat = new THREE.MeshStandardMaterial({ color: 0x17707a, roughness: .4, metalness: .3 });
+const botMat = new THREE.MeshStandardMaterial({ color: 0x2a1a22, roughness: .4, metalness: .3 });
+const armor = new THREE.MeshStandardMaterial({ color: 0x7a0f14, roughness: .45, metalness: .2, side: THREE.DoubleSide });
+const bone = new THREE.MeshStandardMaterial({ color: 0xe8d6b8, roughness: .6 });
 const red = new THREE.MeshBasicMaterial({ color: 0xff3b2f });
 const bot = new THREE.Group();
 bot.rotation.order = 'YXZ';
-const part = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; bot.add(m); };
+const part = (geo, mat, x, y, z, rx = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); m.castShadow = true; bot.add(m); };
 part(new THREE.CapsuleGeometry(.5, .7, 6, 16), botMat, 0, .95, 0);
+part(new THREE.CylinderGeometry(.42, .8, 1.6, 14, 1, true, Math.PI / 2, Math.PI), armor, 0, .85, -.12); // cape
+part(new THREE.OctahedronGeometry(.17), red, 0, 1.2, .47); // glowing core
 part(new THREE.SphereGeometry(.4, 20, 14), botMat, 0, 1.95, 0);
-part(new THREE.BoxGeometry(.55, .14, .12), red, 0, 2, .34);
 part(new THREE.BoxGeometry(.14, .14, .8), dark, .55, 1.3, .3);
-part(new THREE.CylinderGeometry(.02, .02, .4), dark, -.15, 2.45, 0);
-part(new THREE.SphereGeometry(.06), red, -.15, 2.66, 0);
+for (const s of [-1, 1]) {
+  part(new THREE.BoxGeometry(.27, .1, .12), red, s * .17, 2.03, .34, 0, s * .45); // slanted eyes
+  part(new THREE.BoxGeometry(.34, .08, .16), armor, s * .17, 2.13, .34, 0, s * .45); // scowling brows
+  part(new THREE.CylinderGeometry(.08, .12, .34, 10), bone, s * .42, 2.2, 0, 0, -s * 1.1); // horn root
+  part(new THREE.ConeGeometry(.08, .6, 10), bone, s * .6, 2.55, 0, 0, -s * .1); // horn tip
+  part(new THREE.SphereGeometry(.28, 14, 10), armor, s * .52, 1.55, 0); // shoulder
+  part(new THREE.ConeGeometry(.09, .4, 8), bone, s * .72, 1.82, 0, 0, -s * .6); // shoulder spike
+}
+for (let i = -2; i <= 2; i++) part(new THREE.ConeGeometry(.045, .14, 6), bone, i * .085, 1.79, .37 - Math.abs(i) * .02, Math.PI); // fangs
 scene.add(bot);
 
 // --- Sound: synthesized with Web Audio, no files ---
@@ -234,10 +246,11 @@ const updateHud = () => {
   $('hpYou').style.width = you.hp + '%';
   $('hpBot').style.width = foe.hp + '%';
   $('tally').textContent = `${wins} – ${losses}`;
+  $('ammo').textContent = you.ammo ? `${you.ammo} / ${MAG}` : 'Reloading…';
 };
 const clearBullets = () => bullets.splice(0).forEach(b => scene.remove(b.m));
 const reset = () => {
-  Object.assign(you, { x: 0, z: 14, yaw: 0, pitch: 0, hp: 100, cd: 0, bob: 0, vx: 0, vz: 0 });
+  Object.assign(you, { x: 0, z: 14, yaw: 0, pitch: 0, hp: 100, cd: 0, ammo: MAG, bob: 0, vx: 0, vz: 0 });
   Object.assign(foe, { x: 0, z: -14, yaw: 0, hp: 100, cd: 1.5, think: 0, strafe: 1, detour: 0, flash: 0 });
   clearBullets();
   bot.rotation.x = camera.rotation.z = hurt = 0;
@@ -286,15 +299,18 @@ const updatePlayer = (dt, t) => {
   const clamp1 = v => Math.max(-1, Math.min(1, v));
   const turn = -stick.x; // keyboard players turn with the mouse
   const fwd = clamp1((keys.ArrowUp ? 1 : 0) - (keys.ArrowDown ? 1 : 0) - stick.y);
+  const side = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+  const step = 7 * dt / Math.max(1, Math.hypot(fwd, side)); // diagonals are no faster
   you.yaw += turn * 2.4 * dt;
   const sx = -Math.sin(you.yaw), sz = -Math.cos(you.yaw);
   const x0 = you.x, z0 = you.z;
-  move(you, foe, sx * fwd * 7 * dt, sz * fwd * 7 * dt);
+  move(you, foe, (sx * fwd - sz * side) * step, (sz * fwd + sx * side) * step);
   you.vx = (you.x - x0) / Math.max(dt, 1e-3); you.vz = (you.z - z0) / Math.max(dt, 1e-3); // the bot leads its shots with this
-  you.bob = fwd ? Math.sin(t / 90) * .05 : 0;
+  you.bob = fwd || side ? Math.sin(t / 90) * .05 : 0;
   you.cd -= dt;
+  if (!you.ammo && you.cd <= 0) { you.ammo = MAG; updateHud(); }
   if ((keys.Space || keys.Mouse || keys.Touch) && you.cd <= 0) {
-    you.cd = .22; kick = 1; sfx.shot();
+    you.cd = --you.ammo ? .22 : RELOAD; kick = 1; sfx.shot(); updateHud();
     const cp = Math.cos(you.pitch), dy = Math.sin(you.pitch);
     fire(you, you.x + sx * cp * .8, EYE - .15 + dy * .8, you.z + sz * cp * .8, sx * cp, dy, sz * cp, 45);
   }
@@ -360,7 +376,7 @@ const drawRadar = () => {
   rc.beginPath(); rc.arc(60 + px, 60 + py, 5, 0, Math.PI * 2); rc.fill();
 };
 
-const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'Space'];
+const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
 addEventListener('keydown', e => {
   if (GAME_KEYS.includes(e.code) && playing) { e.preventDefault(); keys[e.code] = true; } // menu keeps arrows for the difficulty picker
   if (e.code === 'Enter' && !playing) { e.preventDefault(); start(); }
